@@ -1,0 +1,611 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Gemelo de hemoglobina</title>
+<meta name="claude:search" content="Calculadora de investigación que pronostica la hemoglobina postoperatoria de un paciente con un gemelo digital bayesiano. Se ingresan los datos de la cirugía y las hemoglobinas medidas, y la página dibuja la trayectoria esperada con bandas de incertidumbre, el umbral transfusional y la probabilidad de quedar bajo él. Parece una hoja de curvas clínica con el pronóstico trazado a lápiz.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE work: a clinical calculator, quiet, exact, every number traceable
+   IDEA the bedside chart sheet: ruled grid, days across, measured values in ink, the forecast in pencil
+   PICTURE the live Hb curve with 50/80/95 % bands over the transfusion threshold, and a risk strip under it
+   COLOUR white paper, ink #14181f, ink-blue #1f5fa8 (deep #123c6e), blood red #b0262e, grid #eef3f8
+   TYPE IBM Plex Sans 600 for titles and figures, IBM Plex Sans 400 for text
+   LAYOUT laptop: blue title strip, inputs 340px left, figures + chart right; phone: title, result, inputs */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0d1218);--ink:light-dark(#14181f,#e6ebf1);--mute:light-dark(#566070,#9ba6b3);--line:light-dark(#d9e1ea,#27313d);--grid:light-dark(#eef3f8,#161e28);--panel:light-dark(#f5f8fb,#121a23);--blue:light-dark(#1f5fa8,#6fa6e8);--deep:light-dark(#123c6e,#0e2747);--red:light-dark(#b0262e,#f07068);--warn:light-dark(#7a4d00,#f0c46c);--sel:light-dark(#123c6e,#2d5f9f);--warnbg:light-dark(#fff5dc,#2a2213)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:16px/1.55 "IBM Plex Sans",system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;overflow-x:clip}
+.band{padding-block:clamp(20px,3vw,40px);padding-left:max(4vw,16px,env(safe-area-inset-left,0px));padding-right:max(4vw,16px,env(safe-area-inset-right,0px))}
+.wrap{max-width:1240px;margin:0 auto}
+h1,h2,h3{line-height:1.08;letter-spacing:-.02em;margin:0;font-weight:600}
+button,input,select{font:inherit;color:inherit}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<header class="band strip">
+<style>
+.strip{background:var(--deep);color:#fff;padding-block:clamp(18px,2.6vw,32px)}
+.strip .wrap{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px 40px;align-items:end}
+.strip h1{font-size:clamp(28px,3.4vw,40px);text-wrap:balance}
+.strip p{margin:.45em 0 0;max-width:62ch;color:#d5e2f3}
+.strip .aviso{margin:0;max-width:36ch;font-size:14px;line-height:1.45;color:#ffe2a8}
+.strip .aviso strong{color:#fff}
+@media (max-width:760px){.strip .wrap{grid-template-columns:minmax(0,1fr)}}
+</style>
+<div class="wrap">
+  <div>
+    <h1>Gemelo de la hemoglobina perioperatoria</h1>
+    <p>Pronostica la próxima hemoglobina de un paciente quirúrgico y se corrige con cada medición que le das.</p>
+  </div>
+  <p class="aviso"><strong>Prototipo de investigación.</strong> No está validado para decisiones clínicas. Los cálculos se hacen en tu navegador y la página no envía ni guarda los datos.</p>
+</div>
+</header>
+
+<div class="mini" id="mini" aria-hidden="true">
+<style>
+.mini{position:fixed;inset:0 0 auto 0;z-index:20;background:var(--deep);color:#fff;padding:8px max(4vw,16px);font-size:15px;display:none;gap:18px;flex-wrap:wrap}
+.mini.on{display:flex}
+.mini b{font-weight:600}
+@media (min-width:901px){.mini.on{display:none}}
+</style>
+<span id="miniHb"></span><span id="miniP"></span>
+</div>
+
+<main class="band app">
+<style>
+.app .wrap{display:grid;grid-template-columns:minmax(280px,340px) minmax(0,1fr);grid-template-areas:"in res";gap:28px 40px;align-items:start}
+.res{grid-area:res}
+.in{grid-area:in}
+@media (max-width:900px){.app .wrap{grid-template-columns:minmax(0,1fr);grid-template-areas:"res" "in"}}
+@media (min-width:901px) and (min-height:980px){.res{position:sticky;top:12px}}
+</style>
+<div class="wrap">
+
+<section class="res" id="res" aria-label="Pronóstico del gemelo">
+<style>
+.cifras{display:grid;grid-template-columns:repeat(auto-fit,minmax(12.5em,1fr));gap:0 28px;border-top:2px solid var(--ink);margin-bottom:6px}
+.cifra{padding:10px 0 12px;border-bottom:1px solid var(--line)}
+.cifra .et{margin:0;font-size:14px;color:var(--mute);display:flex;align-items:center;gap:8px}
+.key{display:inline-block;width:16px;height:0;border-top:3px solid var(--blue);border-radius:2px}
+.key.r{border-color:var(--red)}
+.cifra .v{margin:.1em 0 0;font-size:clamp(36px,4.6vw,52px);font-weight:600;line-height:1.05;white-space:nowrap}
+.cifra .v small{font-size:18px;font-weight:500;color:var(--mute);margin-left:4px}
+.cifra .d{margin:.2em 0 0;font-size:14px;color:var(--mute)}
+.cifra .d b{color:var(--ink);font-weight:500;white-space:nowrap}
+.esc{display:flex;flex-wrap:wrap;gap:10px 18px;align-items:end;margin:14px 0 8px}
+.esc label{display:grid;gap:2px;font-size:14px;color:var(--mute)}
+.esc input,.esc select{height:44px;border:1px solid var(--line);border-radius:8px;background:var(--bg);padding:0 10px;font-size:16px;color:var(--ink)}
+.esc input{width:6.5em}
+.esc .auto{height:44px;border:0;background:none;color:var(--blue);text-decoration:underline;cursor:pointer;padding:0 4px;font-size:14px}
+.leyenda{display:flex;flex-wrap:wrap;gap:6px 18px;font-size:14px;color:var(--mute);margin:6px 0 4px}
+.leyenda span{display:inline-flex;align-items:center;gap:7px;white-space:nowrap}
+.sw{width:18px;height:12px;border-radius:2px;background:color-mix(in srgb,var(--blue) 30%,transparent)}
+.ln{width:18px;height:0;border-top:2px solid var(--blue)}
+.ln.pob{border-top:2px dashed var(--mute)}
+.ln.u{border-top-color:var(--red)}
+.pt{width:9px;height:9px;border-radius:50%;background:var(--ink)}
+.pt.h{background:var(--bg);border:1.5px solid var(--ink)}
+.fig{position:relative;min-height:340px;height:clamp(340px,44vw,460px)}
+.fig>svg{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:pan-y}
+.fig2{min-height:118px;height:118px;margin-top:4px}
+.fig:focus-visible{outline:2px solid var(--blue);outline-offset:4px;border-radius:6px}
+svg text{font-family:inherit;font-size:13px;fill:var(--mute);paint-order:stroke;stroke:var(--bg);stroke-width:4px;stroke-linejoin:round}
+.tip{position:absolute;pointer-events:none;background:var(--bg);border:1px solid var(--line);border-radius:8px;box-shadow:0 4px 14px rgba(0,0,0,.12);padding:8px 10px;font-size:14px;line-height:1.35;min-width:12em;z-index:2}
+.tip p{margin:0 0 4px;color:var(--mute)}
+.tip div{display:flex;align-items:center;gap:8px}
+.tip b{font-weight:600;white-space:nowrap}
+.tip i{font-style:normal;color:var(--mute)}
+.ejex{font-size:14px;color:var(--mute);margin:2px 0 0;text-align:center}
+.t2{font-size:14px;color:var(--mute);margin:14px 0 0;display:flex;align-items:center;gap:8px}
+.corte{margin:16px 0 4px;display:grid;gap:4px}
+.corte label{font-size:14px;color:var(--mute)}
+.corte output{color:var(--ink);font-weight:500}
+input[type=range]{width:100%;height:44px;accent-color:var(--blue);margin:0}
+.vacio{position:absolute;inset:0;display:grid;place-items:center;text-align:center;color:var(--mute);padding:24px;background:var(--panel);border-radius:10px}
+.vacio[hidden]{display:none}
+</style>
+
+<div class="cifras" id="cifras">
+  <div class="cifra"><p class="et"><span class="key"></span><span id="etHb">Hb pronosticada</span></p><p class="v" id="vHb">–</p><p class="d" id="dHb">&nbsp;</p></div>
+  <div class="cifra"><p class="et"><span class="key r"></span><span id="etP">Probabilidad de Hb &lt; 8 g/dL</span></p><p class="v" id="vP">–</p><p class="d" id="dP">&nbsp;</p></div>
+  <div class="cifra"><p class="et">Mediciones usadas</p><p class="v" id="vN">–</p><p class="d" id="dN">&nbsp;</p></div>
+</div>
+
+<div class="esc">
+  <label for="prox">Próxima medición (h)<input id="prox" inputmode="decimal" autocomplete="off"></label>
+  <button type="button" class="auto" id="proxAuto">Usar 24 h después de la última</button>
+  <label for="umbral">Umbral transfusional<select id="umbral"><option value="7">7 g/dL</option><option value="7.5">7,5 g/dL</option><option value="8" selected>8 g/dL</option><option value="9">9 g/dL</option></select></label>
+  <label for="horiz">Horizonte<select id="horiz"><option value="168" selected>7 días</option><option value="336">14 días</option><option value="720">30 días</option></select></label>
+</div>
+
+<div class="leyenda" aria-hidden="true">
+  <span><i class="ln"></i>Gemelo (mediana)</span>
+  <span><i class="sw"></i>Intervalos del 50, 80 y 95 %</span>
+  <span><i class="pt"></i>Hb medida</span>
+  <span><i class="pt h"></i>Aún no usada</span>
+  <span><i class="ln pob"></i>Sin datos del paciente</span>
+  <span><i class="ln u"></i>Umbral</span>
+</div>
+<div class="fig" id="fig1" tabindex="0" role="img" aria-label="Trayectoria pronosticada de la hemoglobina">
+  <svg id="g1"></svg><div class="tip" id="tip" hidden></div>
+  <div class="vacio" id="vacio" hidden></div>
+</div>
+<p class="ejex">Días desde el término de la anestesia</p>
+<p class="t2"><span class="key r"></span><span id="etRiesgo">Probabilidad de Hb &lt; 8 g/dL en cada momento</span></p>
+<div class="fig fig2" id="fig2" role="img" aria-label="Probabilidad de quedar bajo el umbral en el tiempo"><svg id="g2"></svg></div>
+
+<div class="corte">
+  <label for="corte">Ver el gemelo en otro momento: usa las mediciones hasta las <output id="corteV">–</output></label>
+  <input type="range" id="corte" min="0" max="1" step="any" value="1">
+</div>
+</section>
+
+<form class="in" id="form" novalidate autocomplete="off">
+<style>
+.in fieldset{border:0;border-top:1px solid var(--line);margin:0;padding:14px 0 16px}
+.in fieldset:first-of-type{border-top:2px solid var(--ink)}
+.in legend{font-weight:600;font-size:18px;padding:0;float:left;width:100%;margin-bottom:8px}
+.in legend+*{clear:both}
+.campo{display:grid;grid-template-columns:minmax(0,1fr) 8.5em;align-items:center;gap:8px;margin:8px 0}
+.campo label{font-size:15px}
+.u{position:relative}
+.u input{width:100%;height:44px;border:1px solid var(--line);border-radius:8px;background:var(--bg);padding:0 44px 0 10px;font-size:16px;text-align:right;font-variant-numeric:tabular-nums}
+.u span{position:absolute;right:10px;top:50%;transform:translateY(-50%);font-size:13px;color:var(--mute);pointer-events:none}
+.u input:disabled{background:var(--panel);color:var(--mute)}
+.u input[aria-invalid=true]{border-color:var(--red)}
+input:focus-visible,select:focus-visible,button:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
+.seg{display:flex;border:1px solid var(--line);border-radius:8px;overflow:hidden;margin:8px 0}
+.seg label{flex:1;position:relative}
+.seg input{position:absolute;opacity:0;inset:0}
+.seg span{display:flex;align-items:center;justify-content:center;min-height:44px;padding:4px 8px;font-size:15px;text-align:center;line-height:1.2;cursor:pointer}
+.seg label+label span{border-left:1px solid var(--line)}
+.seg input:checked+span{background:var(--sel);color:#fff}
+.seg input:focus-visible+span{outline:2px solid var(--blue);outline-offset:-3px}
+.sel{width:100%;height:44px;border:1px solid var(--line);border-radius:8px;background:var(--bg);padding:0 8px;font-size:16px;margin:8px 0}
+.nota{font-size:13px;color:var(--mute);margin:4px 0 0}
+.chk{display:flex;align-items:center;gap:8px;font-size:15px;min-height:36px}
+.chk input{width:20px;height:20px;accent-color:var(--deep)}
+.deriv{font-size:14px;color:var(--mute);margin:2px 0 0}
+.deriv b{color:var(--ink);font-weight:500}
+.filas{display:grid;gap:6px;margin:8px 0}
+.fila{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) 44px;gap:6px;align-items:start}
+.fila .cuando{grid-column:1 / -1;font-size:13px;color:var(--mute);margin:-2px 0 2px}
+.cab{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) 44px;gap:6px;font-size:13px;color:var(--mute)}
+.x{height:44px;width:44px;border:1px solid var(--line);border-radius:8px;background:var(--bg);cursor:pointer;font-size:20px;line-height:1;color:var(--mute)}
+.x:hover{color:var(--red);border-color:var(--red)}
+.btn{min-height:44px;border:1px solid var(--deep);border-radius:8px;background:var(--bg);color:var(--ink);padding:0 14px;cursor:pointer;font-weight:500}
+.btn:hover{background:var(--panel)}
+.btn.p{background:var(--sel);color:#fff;border-color:var(--sel)}
+.acc{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+.ej{display:grid;gap:6px;margin-top:8px}
+.ej button{text-align:left}
+</style>
+
+<fieldset>
+<legend>Paciente</legend>
+<div class="seg" role="radiogroup" aria-label="Sexo">
+  <label><input type="radio" name="sexo" value="F" checked><span>Mujer</span></label>
+  <label><input type="radio" name="sexo" value="M"><span>Hombre</span></label>
+</div>
+<div class="campo"><label for="talla">Talla</label><div class="u"><input id="talla" inputmode="decimal"><span>cm</span></div></div>
+<div class="campo"><label for="peso">Peso</label><div class="u"><input id="peso" inputmode="decimal"><span>kg</span></div></div>
+<p class="deriv" id="volumen">&nbsp;</p>
+<div class="campo"><label for="hb0">Hb preoperatoria</label><div class="u"><input id="hb0" inputmode="decimal"><span>g/dL</span></div></div>
+</fieldset>
+
+<fieldset>
+<legend>Cirugía</legend>
+<div class="campo"><label for="ane">Duración de la anestesia</label><div class="u"><input id="ane" inputmode="decimal"><span>h</span></div></div>
+<div class="campo"><label for="ebl">Sangrado estimado</label><div class="u"><input id="ebl" inputmode="decimal"><span>mL</span></div></div>
+<label class="chk"><input type="checkbox" id="eblNo">Sangrado no anotado</label>
+<p class="nota" id="eblNota">Si no está anotado, el modelo parte de la mediana de la especialidad y el abordaje, con más incertidumbre.</p>
+<select class="sel" id="esp" aria-label="Especialidad"></select>
+<div class="seg" role="radiogroup" aria-label="Abordaje" id="abo"></div>
+<div class="campo"><label for="cri">Cristaloides</label><div class="u"><input id="cri" inputmode="decimal"><span>mL</span></div></div>
+<div class="campo"><label for="col">Coloides</label><div class="u"><input id="col" inputmode="decimal"><span>mL</span></div></div>
+<div class="campo"><label for="gr">Glóbulos rojos</label><div class="u"><input id="gr" inputmode="decimal"><span>U</span></div></div>
+<div class="campo"><label for="pfc">Plasma fresco</label><div class="u"><input id="pfc" inputmode="decimal"><span>U</span></div></div>
+</fieldset>
+
+<fieldset>
+<legend>Postoperatorio</legend>
+<div class="campo"><label for="pcr">PCR máxima en 72 h</label><div class="u"><input id="pcr" inputmode="decimal"><span id="pcrU">mg/L</span></div></div>
+<div class="seg" role="radiogroup" aria-label="Unidad de la PCR">
+  <label><input type="radio" name="pcru" value="L" checked><span>mg/L</span></label>
+  <label><input type="radio" name="pcru" value="dL"><span>mg/dL</span></label>
+</div>
+<p class="nota">Opcional. Solo cambia la recuperación después de las 72 h; sin dato se usa la mediana (87 mg/L). En la validación, usarla no mejoró el pronóstico: antes de las 72 h déjala en blanco.</p>
+<label class="campo" for="fin" style="grid-template-columns:minmax(0,1fr) 12.5em"><span>Término de la anestesia</span><input id="fin" type="datetime-local" class="sel" style="margin:0"></label>
+<p class="nota">Opcional. Muestra la fecha y la hora de cada medición.</p>
+</fieldset>
+
+<fieldset>
+<legend>Hemoglobinas medidas</legend>
+<p class="nota" style="margin-top:0">Horas desde el término de la anestesia: negativas si se midió durante ella; 24 h es el día 1.</p>
+<div class="cab"><span>Horas</span><span>Hb (g/dL)</span><span></span></div>
+<div class="filas" id="filas"></div>
+<button type="button" class="btn" id="mas">Agregar medición</button>
+</fieldset>
+
+<fieldset>
+<legend>Casos de ejemplo</legend>
+<p class="nota" style="margin-top:0">Pacientes inventados para probar la calculadora.</p>
+<div class="ej" id="ejemplos"></div>
+<div class="acc">
+  <button type="button" class="btn p" id="copiar">Copiar resumen</button>
+  <button type="button" class="btn" id="limpiar">Empezar en blanco</button>
+</div>
+<p class="nota" id="copiado" aria-live="polite"></p>
+</fieldset>
+</form>
+</div>
+</main>
+
+<section class="band det">
+<style>
+.det{border-top:1px solid var(--line);padding-top:clamp(16px,2vw,28px)}
+.det .wrap{display:grid;grid-template-columns:repeat(auto-fit,minmax(18em,1fr));gap:24px 40px}
+.det h2{font-size:22px;margin-bottom:8px}
+.det p,.det li{font-size:16px;max-width:68ch}
+.det ul{padding-left:1.1em;margin:.4em 0}
+.estado{display:grid;grid-template-columns:repeat(auto-fit,minmax(13em,1fr));gap:0 28px;border-top:2px solid var(--ink);margin:0 0 10px}
+.est{padding:10px 0 12px;border-bottom:1px solid var(--line)}
+.est .et{margin:0;font-size:14px;color:var(--mute)}
+.est .v{margin:.1em 0 0;font-size:26px;font-weight:600;white-space:nowrap}
+.est .d{margin:.1em 0 0;font-size:14px;color:var(--mute)}
+.alertas{display:grid;gap:8px;margin:0 0 6px;padding:0;list-style:none}
+.alertas li{background:var(--warnbg);color:var(--warn);border-radius:8px;padding:10px 14px;font-size:15px;max-width:none}
+.alertas li.info{background:var(--panel);color:var(--ink)}
+.tabla{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:15px}
+th,td{padding:7px 10px;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap}
+th:first-child,td:first-child{text-align:left}
+th{font-weight:500;color:var(--mute)}
+td{font-variant-numeric:tabular-nums}
+details summary{cursor:pointer;min-height:44px;display:flex;align-items:center;font-weight:500}
+@media (max-width:600px){table{font-size:13px}th,td{padding:6px 4px}}
+</style>
+<div class="wrap">
+  <div style="grid-column:1 / -1">
+    <h2>Lo que el gemelo deduce del paciente</h2>
+    <div class="estado" id="estado"></div>
+    <ul class="alertas" id="alertas"></ul>
+    <details id="det"><summary>Ver el pronóstico en una tabla</summary><div class="tabla" id="tabla"></div></details>
+  </div>
+  <div>
+    <h2>Cómo calcula</h2>
+    <p>Trata la hemoglobina como el cociente entre la masa de Hb y el volumen intravascular. La masa baja con la pérdida intraoperatoria y con una pérdida postoperatoria aparente, sube con cada unidad de glóbulos rojos y se recupera lentamente después de las 72 h; el volumen cambia con los fluidos retenidos y vuelve hacia el basal. Cuatro efectos individuales describen al paciente: pérdida intraoperatoria, pérdida postoperatoria aparente, retención de cristaloide y velocidad de recuperación. Son parámetros efectivos del modelo: resumen el descenso y la recuperación aparentes de la Hb, y no miden el sangrado ni la eritropoyesis.</p>
+    <p>El gemelo parte de lo que se sabe de la población (4.096 pacientes virtuales) y, con cada Hb medida, da más peso a los que la explican mejor. Un término de discrepancia correlacionado en el tiempo absorbe lo que el mecanismo no explica. Con las pocas Hb de un postoperatorio, lo que se estrecha es el pronóstico; los efectos individuales cambian poco respecto de lo que el modelo suponía.</p>
+  </div>
+  <div>
+    <h2>Cuánto acierta</h2>
+    <p>La exactitud del gemelo frente a otros métodos se describe en el artículo que lo presenta, hoy en evaluación; la cita se agregará cuando se publique. Cada pronóstico trae su intervalo: úselo, no solo el valor central.</p>
+    <p>Para anticipar una Hb &lt; 8 g/dL, el gemelo no discriminó mejor que el último valor medido: no mejora esa decisión.</p>
+    <p>La probabilidad principal está recalibrada (estimada en desarrollo para la siguiente medición y el umbral de 8 g/dL). Para otros umbrales se muestra sin recalibrar y tiende a sobreestimar el riesgo.</p>
+  </div>
+  <div>
+    <h2>Sus límites</h2>
+    <ul>
+      <li>Datos de un solo hospital coreano (2016-2017), sin validación externa ni evaluación prospectiva.</li>
+      <li>Solo se validó en pacientes con al menos dos Hb postoperatorias y pronosticando la siguiente medición.</li>
+      <li>No incluye transfusiones, fluidos ni hierro del postoperatorio: si los hubo, el pronóstico no es válido.</li>
+      <li>El sangrado anotado es una estimación visual y el volumen sanguíneo sale de una ecuación poblacional.</li>
+      <li>Modelo v0.2, parámetros de 2.496 pacientes de VitalDB (Lee HC et al. Sci Data 2022;9:279; licencia CC BY 4.0). El motor reproduce el código del análisis con diferencias menores de 10⁻⁷ g/dL y se programó con asistencia de IA.</li>
+    </ul>
+  </div>
+</div>
+</section>
+
+<footer class="band" style="padding-top:0">
+<div class="wrap"><p class="nota" style="font-size:14px;color:var(--mute);margin:0">Prototipo de gemelo digital de la hemoglobina perioperatoria. Claudio Gutiérrez V. Herramienta de investigación, no un dispositivo médico.</p></div>
+</footer>
+
+<script src="motor_gemelo_hb.js"></script>
+<script>
+{
+const $ = id => document.getElementById(id);
+const M = window.GemeloHb;
+const fmt = (v, d = 1) => Number.isFinite(v) ? v.toLocaleString('es-CL', { minimumFractionDigits: d, maximumFractionDigits: d }) : '–';
+const ent = v => Number.isFinite(v) ? Math.round(v).toLocaleString('es-CL') : '–';
+const pct = p => !Number.isFinite(p) ? '–' : p < 0.01 ? '< 1 %' : p > 0.99 ? '> 99 %' : Math.round(100 * p) + ' %';
+const ESP = [['General surgery', 'Cirugía general'], ['Thoracic surgery', 'Cirugía torácica'], ['Urology', 'Urología'], ['Gynecology', 'Ginecología'], ['Otra', 'Otra especialidad']];
+const ABO = [['Open', 'Abierta'], ['Videoscopic', 'Laparoscópica o VATS'], ['Robotic', 'Robótica']];
+const RANGO = { talla: [130, 188, 'talla', 'cm'], peso: [24, 140, 'peso', 'kg'], hb0: [5.8, 19.3, 'Hb preoperatoria', 'g/dL'], ane: [0.58, 17.2, 'duración de la anestesia', 'h'],
+  cri: [0, 23800, 'cristaloides', 'mL'], col: [0, 1600, 'coloides', 'mL'], gr: [0, 59, 'glóbulos rojos', 'U'], pfc: [0, 32, 'plasma', 'U'], ebl: [0, 28500, 'sangrado', 'mL'] };
+const EJEMPLOS = [
+  { n: 'Hemicolectomía abierta con sangrado de 1.800 mL', v: { sexo: 'F', talla: 156, peso: 58, hb0: 11.6, ane: 6, ebl: 1800, eblNo: false, esp: 'General surgery', abo: 'Open', cri: 4000, col: 500, gr: 2, pfc: 0, pcr: 180, pcru: 'L', obs: [[-0.5, 9.7], [4, 9.9], [22, 8.9], [46, 8.5]] } },
+  { n: 'Colecistectomía laparoscópica sin incidentes', v: { sexo: 'F', talla: 158, peso: 61, hb0: 12.6, ane: 1.6, ebl: 50, eblNo: false, esp: 'General surgery', abo: 'Videoscopic', cri: 1200, col: 0, gr: 0, pfc: 0, pcr: '', pcru: 'L', obs: [[5, 11.8], [23, 11.3]] } },
+  { n: 'Lobectomía por VATS sin sangrado anotado', v: { sexo: 'M', talla: 166, peso: 64, hb0: 14.1, ane: 3.4, ebl: '', eblNo: true, esp: 'Thoracic surgery', abo: 'Videoscopic', cri: 1800, col: 0, gr: 0, pfc: 0, pcr: 90, pcru: 'L', obs: [[2, 12.9], [22, 12.2], [46, 11.6], [94, 11.9]] } }
+];
+let listo = false, proxManual = false, corteEnMax = true, ultimo = null, hoverG = null, temporizador = null;
+
+$('esp').innerHTML = ESP.map(([k, t]) => `<option value="${k}">${t}</option>`).join('');
+$('abo').innerHTML = ABO.map(([k, t], i) => `<label><input type="radio" name="abo" value="${k}"${i === 0 ? ' checked' : ''}><span>${t}</span></label>`).join('');
+$('ejemplos').innerHTML = EJEMPLOS.map((e, i) => `<button type="button" class="btn" data-ej="${i}">${e.n}</button>`).join('');
+
+function num(id) { const s = String($(id).value).trim().replace(',', '.'); return s === '' || !isFinite(s) ? null : +s; }
+function radio(nombre) { const r = document.querySelector(`input[name=${nombre}]:checked`); return r ? r.value : null; }
+function fila(t = '', hb = '') {
+  const d = document.createElement('div'); d.className = 'fila';
+  d.innerHTML = `<div class="u"><input class="ft" inputmode="decimal" aria-label="Horas desde el término de la anestesia"><span>h</span></div>
+    <div class="u"><input class="fh" inputmode="decimal" aria-label="Hemoglobina"><span>g/dL</span></div>
+    <button type="button" class="x" aria-label="Quitar medición">×</button><p class="cuando"></p>`;
+  d.querySelector('.ft').value = t === '' ? '' : String(t).replace('.', ',');
+  d.querySelector('.fh').value = hb === '' ? '' : String(hb).replace('.', ',');
+  $('filas').appendChild(d); return d;
+}
+function poner(v) {
+  for (const k of ['talla', 'peso', 'hb0', 'ane', 'ebl', 'cri', 'col', 'gr', 'pfc', 'pcr']) $(k).value = v[k] === '' || v[k] == null ? '' : String(v[k]).replace('.', ',');
+  document.querySelector(`input[name=sexo][value=${v.sexo}]`).checked = true;
+  document.querySelector(`input[name=abo][value=${v.abo}]`).checked = true;
+  document.querySelector(`input[name=pcru][value=${v.pcru}]`).checked = true;
+  $('esp').value = v.esp; $('eblNo').checked = v.eblNo;
+  $('filas').innerHTML = ''; v.obs.forEach(([t, hb]) => fila(t, hb));
+  proxManual = false; corteEnMax = true; programar(0);
+}
+
+function leer() {
+  const pcr = num('pcr'), u = radio('pcru');
+  const e = { sexo: radio('sexo'), talla: num('talla'), peso: num('peso'), hb0: num('hb0'), ane_h: num('ane'),
+    sangrado: $('eblNo').checked ? null : num('ebl'), especialidad: $('esp').value, abordaje: radio('abo'),
+    cristaloide: num('cri') || 0, coloide: num('col') || 0, gr: num('gr') || 0, pfc: num('pfc') || 0,
+    pcr72_mg_dL: pcr == null ? null : (u === 'L' ? pcr / 10 : pcr) };
+  const obs = [], malas = [];
+  for (const f of $('filas').children) {
+    const t = num2(f.querySelector('.ft').value), hb = num2(f.querySelector('.fh').value);
+    if (t == null && hb == null) continue;
+    if (t == null || hb == null || hb < 3 || hb > 22 || (e.ane_h && t < -e.ane_h) || t > 2160) malas.push(f); else obs.push({ t, hb, f });
+  }
+  obs.sort((a, b) => a.t - b.t);
+  return { e, obs, malas, umbral: +$('umbral').value, H: +$('horiz').value };
+}
+function num2(s) { s = String(s).trim().replace(',', '.'); return s === '' || !isFinite(s) ? null : +s; }
+
+function programar(ms = 220) { clearTimeout(temporizador); temporizador = setTimeout(calcular, ms); }
+
+function calcular() {
+  if (!listo) return;
+  const s = leer(), e = s.e;
+  $('volumen').innerHTML = e.talla && e.peso ? `Volumen sanguíneo estimado (Nadler): <b>${ent(M.volumenNadler(e.sexo, e.talla, e.peso))} mL</b>` : '&nbsp;';
+  $('ebl').disabled = $('eblNo').checked;
+  const centro = M.centroSangrado(e.especialidad, e.abordaje);
+  $('eblNota').textContent = $('eblNo').checked ? `Sin sangrado anotado, el modelo parte de ${ent(centro)} mL (mediana de la especialidad y el abordaje) con más incertidumbre.` : 'Si no está anotado, márcalo: el modelo parte de la mediana de la especialidad y el abordaje, con más incertidumbre.';
+  for (const id of ['talla', 'peso', 'hb0', 'ane']) $(id).setAttribute('aria-invalid', num(id) == null ? 'true' : 'false');
+  for (const f of $('filas').children) { const mala = s.malas.includes(f); f.querySelectorAll('input').forEach(i => i.setAttribute('aria-invalid', mala ? 'true' : 'false')); }
+  const falta = [];
+  if (!e.talla || e.talla < 100 || e.talla > 220) falta.push('talla');
+  if (!e.peso || e.peso < 20 || e.peso > 250) falta.push('peso');
+  if (!e.hb0 || e.hb0 < 4 || e.hb0 > 22) falta.push('Hb preoperatoria');
+  if (!e.ane_h || e.ane_h < 0.25 || e.ane_h > 24) falta.push('duración de la anestesia (0,25 a 24 h)');
+  if (!$('eblNo').checked && e.sangrado == null) falta.push('sangrado (o marca «no anotado»)');
+  fechas(s);
+  if (falta.length) { vacio('Para pronosticar falta: ' + falta.join(', ') + '.'); return; }
+  $('vacio').hidden = true;
+
+  const x = M.construirX(e), D = e.ane_h, H = s.H;
+  const tObs = s.obs.map(o => o.t);
+  const tMin = Math.min(-D, ...tObs), tMax = Math.max(tMin + 0.5, ...tObs);
+  const sl = $('corte'); sl.min = tMin; sl.max = tMax; sl.disabled = !s.obs.length;
+  if (corteEnMax) sl.value = tMax;
+  const corte = !s.obs.length ? -D : corteEnMax ? tMax : +sl.value;
+  const usadas = s.obs.filter(o => o.t <= corte + 1e-9);
+  const tUlt = usadas.length ? usadas[usadas.length - 1].t : 0;
+  if (!proxManual) $('prox').value = fmt(Math.min(H, Math.max(1, Math.round(Math.max(tUlt, 0) + 24))), 0);
+  let prox = num('prox'); if (prox == null || prox < -D) prox = Math.min(H, Math.max(tUlt, 0) + 24);
+  const malla = [], paso = H <= 168 ? 1.5 : H <= 336 ? 3 : 6;
+  for (let i = 0; i <= 6; i++) malla.push(-D + i * D / 6);
+  for (let t = paso; t <= H + 1e-9; t += paso) malla.push(t);
+  const tg = malla.concat([prox]), G = malla.length;
+  const m = M.mezcla(x, usadas.map(o => ({ t: o.t, hb: o.hb })), tg);
+  const Q = M.bandas(m, { simulaciones: 20000 });
+  const r = M.resumen(m, G, s.umbral);
+  const rec = s.umbral === 8;
+  const riesgo = malla.map((_, g) => { const p = M.probMenor(m, g, s.umbral); return rec ? M.recalibrar(p) : p; });
+  const est = M.estado(x, m);
+  let pob = null;
+  if (usadas.length) { const m0 = M.mezcla(x, [], malla); pob = M.bandas(m0, { simulaciones: 8000 })[3]; }
+  ultimo = { s, e, x, D, H, malla, Q, r, m, riesgo, est, pob, prox, corte, usadas, rec, G };
+
+  const dia = t => t <= 0 ? 'durante la cirugía' : `día ${Math.floor(t / 24)}, ${fmt(t - 24 * Math.floor(t / 24), 0)} h`;
+  $('etHb').textContent = `Hb pronosticada a las ${fmt(prox, 0)} h (${dia(prox)})`;
+  $('vHb').innerHTML = `${fmt(r.q[3])}<small>g/dL</small>`;
+  $('dHb').innerHTML = `80 %: <b>${fmt(r.q[1])}–${fmt(r.q[5])}</b>; 95 %: <b>${fmt(r.q[0])}–${fmt(r.q[6])}</b>`;
+  const umb = fmt(s.umbral, s.umbral % 1 ? 1 : 0);
+  $('etP').textContent = `Probabilidad de Hb < ${umb} g/dL a esa hora`;
+  $('etRiesgo').textContent = `Probabilidad de Hb < ${umb} g/dL en cada momento${rec ? ' (recalibrada)' : ' (sin recalibrar)'}`;
+  $('vP').textContent = pct(rec ? M.recalibrar(r.pMenor) : r.pMenor);
+  $('dP').innerHTML = rec ? `Recalibrada. Sin recalibrar: <b>${pct(r.pMenor)}</b>` : 'Sin recalibrar: puede sobreestimar el riesgo';
+  $('vN').innerHTML = `${usadas.length}<small>de ${s.obs.length}</small>`;
+  $('dN').innerHTML = usadas.length ? `Hasta las <b>${fmt(tUlt, 1)} h</b>. Actualización: ${calidad(m.ess)}` : 'Solo datos de la cirugía';
+  $('corteV').textContent = s.obs.length ? `${fmt(corte, 1)} h (${usadas.length} de ${s.obs.length})` : 'sin mediciones';
+  $('miniHb').innerHTML = `Hb a las ${fmt(prox, 0)} h: <b>${fmt(r.q[3])}</b> (${fmt(r.q[0])}–${fmt(r.q[6])})`;
+  $('miniP').innerHTML = `P(Hb &lt; ${umb}): <b>${pct(rec ? M.recalibrar(r.pMenor) : r.pMenor)}</b>`;
+  dibujar(); estado(); alertas(); if ($('det').open) tabla();
+}
+function calidad(ess) { return ess >= 500 ? `buena (${ent(ess)} de 4.096)` : ess >= 100 ? `regular (${ent(ess)} de 4.096)` : `baja (${ent(ess)} de 4.096)`; }
+function vacio(txt) { const v = $('vacio'); v.hidden = false; v.textContent = txt; $('g1').innerHTML = ''; $('g2').innerHTML = ''; ultimo = null;
+  for (const id of ['vHb', 'vP', 'vN']) $(id).textContent = '–'; for (const id of ['dHb', 'dP', 'dN']) $(id).innerHTML = '&nbsp;'; $('estado').innerHTML = ''; $('alertas').innerHTML = ''; }
+
+function fechas(s) {
+  const fin = $('fin').value ? new Date($('fin').value) : null;
+  for (const f of $('filas').children) {
+    const t = num2(f.querySelector('.ft').value), p = f.querySelector('.cuando');
+    p.textContent = fin && t != null && !isNaN(fin) ? new Date(fin.getTime() + t * 3600e3).toLocaleString('es-CL', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '';
+  }
+}
+
+function escala(W, Hh, u) {
+  const ml = 40, mr = 18, mt = 28, mb = 26;
+  let lo = Math.min(u.s.umbral, ...u.Q[0].slice(0, u.G), ...u.s.obs.map(o => o.hb)), hi = Math.max(...u.Q[6].slice(0, u.G), u.e.hb0, ...u.s.obs.map(o => o.hb));
+  lo = Math.floor(lo - 0.3); hi = Math.ceil(hi + 0.3); if (hi - lo < 4) hi = lo + 4;
+  const x0 = -u.D, x1 = u.H;
+  return { ml, mr, mt, mb, lo, hi, x0, x1, X: t => ml + (t - x0) / (x1 - x0) * (W - ml - mr), Y: v => mt + (hi - v) / (hi - lo) * (Hh - mt - mb) };
+}
+function dibujar() {
+  const u = ultimo; if (!u) return;
+  const s1 = $('g1'), W = s1.clientWidth, Hh = s1.clientHeight; if (!W) return;
+  const c = escala(W, Hh, u), X = c.X, Y = c.Y, G = u.G, mg = u.malla;
+  const diaPaso = u.H <= 168 ? 1 : u.H <= 336 ? 2 : 5, menor = u.H <= 168 ? 6 : u.H <= 336 ? 12 : 24;
+  let h = '';
+  for (let t = 0; t <= u.H; t += menor) { const mayor = t % (24 * diaPaso) === 0; h += `<line x1="${X(t)}" x2="${X(t)}" y1="${c.mt}" y2="${Hh - c.mb}" stroke="var(${mayor ? '--line' : '--grid'})" stroke-width="1"/>`; }
+  for (let v = c.lo; v <= c.hi + 1e-9; v += 0.5) { const mayor = Math.abs(v - Math.round(v)) < 1e-9; h += `<line x1="${c.ml}" x2="${W - c.mr}" y1="${Y(v)}" y2="${Y(v)}" stroke="var(${mayor ? '--line' : '--grid'})" stroke-width="1"/>`;
+    if (mayor && (W > 520 || v % 2 === 0)) h += `<text x="${c.ml - 8}" y="${Y(v) + 4}" text-anchor="end">${v}</text>`; }
+  for (let d = 0; d * 24 <= u.H; d += diaPaso) h += `<text x="${X(d * 24)}" y="${Hh - 6}" text-anchor="middle">${d}</text>`;
+  h += `<text x="${c.ml - 8}" y="13" text-anchor="end">g/dL</text>`;
+  h += `<rect x="${X(-u.D)}" y="${c.mt}" width="${Math.max(0, X(Math.max(u.corte, -u.D)) - X(-u.D))}" height="${Hh - c.mt - c.mb}" fill="var(--ink)" opacity=".045"/>`;
+  h += `<line x1="${X(0)}" x2="${X(0)}" y1="${c.mt}" y2="${Hh - c.mb}" stroke="var(--mute)" stroke-width="1"/>`;
+  const banda = (a, b, op) => { let p = ''; for (let g = 0; g < G; g++) p += (g ? 'L' : 'M') + X(mg[g]).toFixed(1) + ',' + Y(u.Q[a][g]).toFixed(1); for (let g = G - 1; g >= 0; g--) p += 'L' + X(mg[g]).toFixed(1) + ',' + Y(u.Q[b][g]).toFixed(1); return `<path d="${p}Z" fill="var(--blue)" opacity="${op}"/>`; };
+  h += banda(0, 6, .12) + banda(1, 5, .14) + banda(2, 4, .2);
+  const linea = arr => { let p = ''; for (let g = 0; g < G; g++) p += (g ? 'L' : 'M') + X(mg[g]).toFixed(1) + ',' + Y(arr[g]).toFixed(1); return p; };
+  if (u.pob) h += `<path d="${linea(u.pob)}" fill="none" stroke="var(--mute)" stroke-width="1.5" stroke-dasharray="5 4"/>`;
+  h += `<path d="${linea(u.Q[3])}" fill="none" stroke="var(--blue)" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>`;
+  h += `<line x1="${c.ml}" x2="${W - c.mr}" y1="${Y(u.s.umbral)}" y2="${Y(u.s.umbral)}" stroke="var(--red)" stroke-width="1.5"/>`;
+  h += `<text x="${W - c.mr}" y="${Y(u.s.umbral) - 6}" text-anchor="end">umbral ${fmt(u.s.umbral, u.s.umbral % 1 ? 1 : 0)}</text>`;
+  const xp = X(u.prox), r = u.r;
+  if (u.prox <= u.H) {
+    h += `<line x1="${xp}" x2="${xp}" y1="${c.mt}" y2="${Hh - c.mb}" stroke="var(--ink)" stroke-width="1" opacity=".35"/>`;
+    h += `<line x1="${xp}" x2="${xp}" y1="${Y(r.q[0])}" y2="${Y(r.q[6])}" stroke="var(--ink)" stroke-width="1.5"/><line x1="${xp}" x2="${xp}" y1="${Y(r.q[1])}" y2="${Y(r.q[5])}" stroke="var(--ink)" stroke-width="4" stroke-linecap="round"/>`;
+    h += `<circle cx="${xp}" cy="${Y(r.q[3])}" r="5" fill="var(--blue)" stroke="var(--bg)" stroke-width="2"/>`;
+    h += `<text x="${xp + (xp > W - 120 ? -8 : 8)}" y="${c.mt + 12}" text-anchor="${xp > W - 120 ? 'end' : 'start'}">próximo control</text>`;
+  }
+  h += `<text x="${X(0) + 6}" y="${Hh - c.mb - 6}">fin de la anestesia</text>`;
+  const xd = X(-u.D), yd = Y(u.e.hb0);
+  h += `<path d="M${xd},${yd - 6}L${xd + 6},${yd}L${xd},${yd + 6}L${xd - 6},${yd}Z" fill="var(--bg)" stroke="var(--ink)" stroke-width="1.5"/>`;
+  h += `<text x="${xd + 9}" y="${yd - 8}">preop.</text>`;
+  for (const o of u.s.obs) { if (o.t > u.H) continue; const usada = o.t <= u.corte + 1e-9;
+    h += `<circle cx="${X(o.t)}" cy="${Y(o.hb)}" r="4.5" fill="${usada ? 'var(--ink)' : 'var(--bg)'}" stroke="${usada ? 'var(--bg)' : 'var(--ink)'}" stroke-width="${usada ? 2 : 1.5}"/>`; }
+  h += `<line id="cruz" x1="0" x2="0" y1="${c.mt}" y2="${Hh - c.mb}" stroke="var(--ink)" stroke-width="1" opacity="0"/><circle id="cruzP" r="5" fill="var(--blue)" stroke="var(--bg)" stroke-width="2" opacity="0"/>`;
+  h += `<rect id="zona" x="${c.ml}" y="0" width="${W - c.ml - c.mr}" height="${Hh}" fill="transparent"/>`;
+  s1.innerHTML = h;
+  $('fig1').setAttribute('aria-label', `Trayectoria pronosticada: a las ${fmt(u.prox, 0)} h la mediana es ${fmt(r.q[3])} g/dL, con intervalo del 95 % de ${fmt(r.q[0])} a ${fmt(r.q[6])} g/dL.`);
+  dibujarRiesgo(c);
+  if (hoverG != null) marcar(hoverG);
+}
+function dibujarRiesgo(c) {
+  const u = ultimo, s2 = $('g2'), W = s2.clientWidth, Hh = s2.clientHeight; if (!W) return;
+  const top = Math.max(0.1, Math.ceil(Math.max(...u.riesgo) * 10) / 10), mt = 10, mb = 8;
+  const Y = p => mt + (1 - p / top) * (Hh - mt - mb), X = c.X;
+  let h = `<line x1="${c.ml}" x2="${W - c.mr}" y1="${Y(0)}" y2="${Y(0)}" stroke="var(--line)"/><line x1="${c.ml}" x2="${W - c.mr}" y1="${Y(top)}" y2="${Y(top)}" stroke="var(--grid)"/>`;
+  h += `<text x="${c.ml - 8}" y="${Y(0) + 4}" text-anchor="end">0</text><text x="${c.ml - 8}" y="${Y(top) + 4}" text-anchor="end">${Math.round(top * 100)} %</text>`;
+  let p = '', a = '';
+  u.malla.forEach((t, g) => { p += (g ? 'L' : 'M') + X(t).toFixed(1) + ',' + Y(u.riesgo[g]).toFixed(1); });
+  a = p + `L${X(u.malla[u.G - 1]).toFixed(1)},${Y(0)}L${X(u.malla[0]).toFixed(1)},${Y(0)}Z`;
+  h += `<path d="${a}" fill="var(--red)" opacity=".1"/><path d="${p}" fill="none" stroke="var(--red)" stroke-width="2" stroke-linejoin="round"/>`;
+  h += `<line id="cruz2" x1="0" x2="0" y1="${mt}" y2="${Hh - mb}" stroke="var(--ink)" stroke-width="1" opacity="0"/>`;
+  s2.innerHTML = h;
+}
+function marcar(g) {
+  const u = ultimo; if (!u) return;
+  const s1 = $('g1'), W = s1.clientWidth, Hh = s1.clientHeight, c = escala(W, Hh, u), t = u.malla[g], x = c.X(t);
+  const cr = $('cruz'), cp = $('cruzP'), c2 = $('cruz2');
+  if (!cr) return;
+  cr.setAttribute('x1', x); cr.setAttribute('x2', x); cr.setAttribute('opacity', .5);
+  cp.setAttribute('cx', x); cp.setAttribute('cy', c.Y(u.Q[3][g])); cp.setAttribute('opacity', 1);
+  if (c2) { c2.setAttribute('x1', x); c2.setAttribute('x2', x); c2.setAttribute('opacity', .5); }
+  const tip = $('tip'), umb = fmt(u.s.umbral, u.s.umbral % 1 ? 1 : 0);
+  const cuando = t <= 0 ? `${fmt(t, 1)} h, durante la cirugía` : `${fmt(t, 1)} h (día ${Math.floor(t / 24)})`;
+  tip.innerHTML = `<p>${cuando}</p><div><b>${fmt(u.Q[3][g])} g/dL</b><i>mediana</i></div><div><b>${fmt(u.Q[1][g])}–${fmt(u.Q[5][g])}</b><i>80 %</i></div><div><b>${fmt(u.Q[0][g])}–${fmt(u.Q[6][g])}</b><i>95 %</i></div><div><b>${pct(u.riesgo[g])}</b><i>P(Hb &lt; ${umb})</i></div>`;
+  tip.hidden = false;
+  const tw = tip.offsetWidth; tip.style.left = (x + 14 + tw > W ? x - 14 - tw : x + 14) + 'px'; tip.style.top = '12px';
+}
+function soltar() { hoverG = null; $('tip').hidden = true; for (const id of ['cruz', 'cruzP', 'cruz2']) { const el = $(id); if (el) el.setAttribute('opacity', 0); } }
+function cercano(px) {
+  const u = ultimo, s1 = $('g1'), c = escala(s1.clientWidth, s1.clientHeight, u);
+  let best = 0, d = Infinity; u.malla.forEach((t, g) => { const dd = Math.abs(c.X(t) - px); if (dd < d) { d = dd; best = g; } }); return best;
+}
+for (const id of ['fig1', 'fig2']) {
+  $(id).addEventListener('pointermove', ev => { if (!ultimo) return; const b = $('g1').getBoundingClientRect(); hoverG = cercano(ev.clientX - b.left); marcar(hoverG); });
+  $(id).addEventListener('pointerleave', soltar);
+}
+$('fig1').addEventListener('keydown', ev => { if (!ultimo) return; if (ev.key === 'ArrowRight' || ev.key === 'ArrowLeft') { ev.preventDefault(); hoverG = Math.min(ultimo.G - 1, Math.max(0, (hoverG ?? 7) + (ev.key === 'ArrowRight' ? 1 : -1))); marcar(hoverG); } if (ev.key === 'Escape') soltar(); });
+$('fig1').addEventListener('blur', soltar);
+
+function estado() {
+  const u = ultimo, e = u.est, an = u.e.sangrado;
+  const it = (et, v, d) => `<div class="est"><p class="et">${et}</p><p class="v">${v}</p><p class="d">${d}</p></div>`;
+  $('estado').innerHTML =
+    it('Pérdida intraoperatoria estimada', `${ent(e.perdidaReal.mediana)} mL`, `80 %: ${ent(e.perdidaReal.p10)}–${ent(e.perdidaReal.p90)} mL. ${an == null ? 'Sangrado no anotado' : 'Anotado: ' + ent(an) + ' mL'}`) +
+    it('Pérdida postoperatoria aparente', `${ent(e.perdidaOcultaTotal.mediana)} mL`, `80 %: ${ent(e.perdidaOcultaTotal.p10)}–${ent(e.perdidaOcultaTotal.p90)} mL, casi toda en los primeros 3 a 4 días`) +
+    it('Cristaloide que seguía en los vasos al terminar', `${Math.round(100 * e.retencionCristaloide.mediana)} %`, `80 %: ${Math.round(100 * e.retencionCristaloide.p10)}–${Math.round(100 * e.retencionCristaloide.p90)} %`) +
+    it('Semivida de la recuperación aparente', `${ent(e.semividaRecuperacionDias.mediana)} días`, `80 %: ${ent(e.semividaRecuperacionDias.p10)}–${ent(e.semividaRecuperacionDias.p90)}. Más lenta con PCR alta; poco informada antes de las 72 h`) +
+    it('Calidad de la actualización', calidad(e.ess).split(' (')[0], `Tamaño muestral efectivo: ${ent(e.ess)} de 4.096 pacientes virtuales`);
+}
+
+function alertas() {
+  const u = ultimo, L = [];
+  const post = u.usadas.filter(o => o.t > 0);
+  for (let i = 1; i < post.length; i++) { const a = post[i - 1], b = post[i];
+    if (b.hb - a.hb >= 1.5 && b.t - a.t <= 72) L.push(['', `La Hb subió ${fmt(b.hb - a.hb)} g/dL entre las ${fmt(a.t, 0)} y las ${fmt(b.t, 0)} h. Si hubo una transfusión después de la cirugía, el modelo no la incluye y el pronóstico no es válido.`]); }
+  if (u.m.ess < 100) L.push(['', `Las mediciones se alejan de lo que el modelo conoce (tamaño muestral efectivo ${ent(u.m.ess)}). Revisa los datos y considera sangrado activo, transfusión o reintervención.`]);
+  if (u.e.gr > 30) L.push(['', `${ent(u.e.gr)} unidades de glóbulos rojos: confirma que el dato está en unidades (cerca de 300 mL cada una) y no en mL.`]);
+  const fuera = [];
+  const val = { talla: u.e.talla, peso: u.e.peso, hb0: u.e.hb0, ane: u.e.ane_h, cri: u.e.cristaloide, col: u.e.coloide, gr: u.e.gr, pfc: u.e.pfc, ebl: u.e.sangrado };
+  for (const [k, [lo, hi, nom, un]] of Object.entries(RANGO)) { const v = val[k]; if (v != null && (v < lo || v > hi)) fuera.push(`${nom} (${fmt(v, v % 1 ? 1 : 0)} ${un}; rango ${fmt(lo, lo % 1 ? 1 : 0)}–${fmt(hi, hi % 1 ? 1 : 0)})`); }
+  if (fuera.length) L.push(['info', 'Fuera del rango observado en VitalDB: ' + fuera.join('; ') + '. El pronóstico es una extrapolación.']);
+  if (u.s.malas.length) L.push(['info', `${u.s.malas.length === 1 ? 'Una medición no se usa' : u.s.malas.length + ' mediciones no se usan'}: falta un dato, la Hb está fuera de 3 a 22 g/dL o la hora es anterior al inicio de la anestesia.`]);
+  const tras = u.s.obs.filter(o => o.t > u.corte + 1e-9).length;
+  if (tras) L.push(['info', `Estás viendo el gemelo a las ${fmt(u.corte, 1)} h: ${tras === 1 ? 'la medición posterior se muestra como círculo vacío y aún no se usa' : 'las ' + tras + ' mediciones posteriores se muestran como círculos vacíos y aún no se usan'}.`]);
+  if (u.s.obs.some(o => o.t > u.H)) L.push(['info', 'Hay mediciones después del horizonte del gráfico: amplía el horizonte para verlas.']);
+  $('alertas').innerHTML = L.map(([c, t]) => `<li class="${c}">${t}</li>`).join('');
+}
+
+function tabla() {
+  const u = ultimo; if (!u) { $('tabla').innerHTML = ''; return; }
+  const paso = u.H <= 168 ? 12 : u.H <= 336 ? 24 : 48, ts = [];
+  for (let t = Math.ceil(Math.max(u.corte, 0) / paso) * paso || paso; t <= u.H; t += paso) ts.push(t);
+  if (!ts.length) { $('tabla').innerHTML = ''; return; }
+  const m = M.mezcla(u.x, u.usadas.map(o => ({ t: o.t, hb: o.hb })), ts), umb = fmt(u.s.umbral, u.s.umbral % 1 ? 1 : 0);
+  const filas = ts.map((t, g) => { const r = M.resumen(m, g, u.s.umbral), p = u.rec ? M.recalibrar(r.pMenor) : r.pMenor;
+    return `<tr><td>${fmt(t, 0)} h (día ${Math.floor(t / 24)})</td><td>${fmt(r.q[3])}</td><td>${fmt(r.q[1])}–${fmt(r.q[5])}</td><td>${fmt(r.q[0])}–${fmt(r.q[6])}</td><td>${pct(p)}</td></tr>`; });
+  $('tabla').innerHTML = `<table><thead><tr><th>Momento</th><th>Mediana (g/dL)</th><th>80 %</th><th>95 %</th><th>P(Hb &lt; ${umb})</th></tr></thead><tbody>${filas.join('')}</tbody></table><p class="nota">Valores exactos de la distribución predictiva de una nueva medición, con las mediciones usadas hasta las ${fmt(u.corte, 1)} h.</p>`;
+}
+
+function resumenTexto() {
+  const u = ultimo; if (!u) return '';
+  const r = u.r, e = u.est, umb = fmt(u.s.umbral, u.s.umbral % 1 ? 1 : 0), p = u.rec ? M.recalibrar(r.pMenor) : r.pMenor;
+  return [`Gemelo digital de la hemoglobina (modelo v0.2, uso en investigación).`,
+    `Mediciones usadas: ${u.usadas.length}${u.usadas.length ? ' (hasta las ' + fmt(u.usadas[u.usadas.length - 1].t, 1) + ' h)' : ''}.`,
+    `Hb pronosticada a las ${fmt(u.prox, 0)} h: ${fmt(r.q[3])} g/dL (80 %: ${fmt(r.q[1])}–${fmt(r.q[5])}; 95 %: ${fmt(r.q[0])}–${fmt(r.q[6])}).`,
+    `Probabilidad de Hb < ${umb} g/dL: ${pct(p)}${u.rec ? ' (recalibrada; sin recalibrar ' + pct(r.pMenor) + ')' : ' (sin recalibrar)'}.`,
+    `Pérdida intraoperatoria estimada: ${ent(e.perdidaReal.mediana)} mL (80 %: ${ent(e.perdidaReal.p10)}–${ent(e.perdidaReal.p90)}). Pérdida postoperatoria aparente: ${ent(e.perdidaOcultaTotal.mediana)} mL.`].join('\n');
+}
+
+$('form').addEventListener('input', ev => { if (ev.target.id === 'prox') proxManual = true; programar(); });
+$('form').addEventListener('change', () => programar());
+document.querySelector('.esc').addEventListener('input', ev => { if (ev.target.id === 'prox') proxManual = true; programar(); });
+document.querySelector('.esc').addEventListener('change', () => programar());
+$('proxAuto').addEventListener('click', () => { proxManual = false; programar(0); });
+$('corte').addEventListener('input', () => { corteEnMax = +$('corte').value >= +$('corte').max - 1e-9; programar(60); });
+$('filas').addEventListener('click', ev => { const b = ev.target.closest('.x'); if (b) { b.parentElement.remove(); programar(0); } });
+$('mas').addEventListener('click', () => { const o = leer().obs, t = o.length ? Math.round(o[o.length - 1].t + 24) : 6; const f = fila(t, ''); f.querySelector('.fh').focus(); corteEnMax = true; });
+$('ejemplos').addEventListener('click', ev => { const b = ev.target.closest('[data-ej]'); if (b) poner(EJEMPLOS[+b.dataset.ej].v); });
+$('limpiar').addEventListener('click', () => { poner({ sexo: 'F', talla: '', peso: '', hb0: '', ane: '', ebl: '', eblNo: false, esp: 'General surgery', abo: 'Open', cri: '', col: '', gr: '', pfc: '', pcr: '', pcru: 'L', obs: [['', '']] }); $('fin').value = ''; });
+$('det').addEventListener('toggle', () => { if ($('det').open) tabla(); });
+$('copiar').addEventListener('click', async () => {
+  const t = resumenTexto(); if (!t) return;
+  try { await navigator.clipboard.writeText(t); $('copiado').textContent = 'Resumen copiado.'; }
+  catch (err) { $('copiado').textContent = t; }
+});
+const ro = new ResizeObserver(() => dibujar()); ro.observe($('fig1')); ro.observe($('fig2'));
+const io = new IntersectionObserver(es => { for (const en of es) $('mini').classList.toggle('on', !en.isIntersecting && !!ultimo && window.scrollY > 200); });
+io.observe($('fig1'));
+
+async function iniciar() {
+  try {
+    const P = window.PARAMETROS_GEMELO || await (await fetch('parametros_gemelo_hb_v02.json')).json();
+    M.cargar(P); listo = true; poner(EJEMPLOS[0].v);
+  } catch (err) { vacio('No se pudo cargar el modelo. Recarga la página.'); }
+}
+vacio('Cargando el modelo…');
+iniciar();
+}
+</script>
+</body>
+</html>
